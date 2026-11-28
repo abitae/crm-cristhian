@@ -14,8 +14,11 @@ class ClientHistoryController extends Controller
 
         $entries = $client->histories()
             ->with(['user:id,name'])
-            ->limit(50)
-            ->get()
+            ->when($request->integer('before'), fn ($query, $id) => $query->where('id', '<', $id))
+            ->limit(51)
+            ->get();
+        $page = $entries->take(50);
+        $data = $page
             ->map(fn ($entry) => [
                 'id' => $entry->id,
                 'type' => $entry->type,
@@ -28,7 +31,10 @@ class ClientHistoryController extends Controller
                 ],
             ]);
 
-        return response()->json(['data' => $entries]);
+        return response()->json([
+            'data' => $data,
+            'next_before' => $entries->count() > $page->count() ? $page->last()->id : null,
+        ]);
     }
 
     public function store(Request $request, string $current_team, Client $client): JsonResponse

@@ -65,20 +65,53 @@ class ClientController extends Controller
         ]);
 
         DB::transaction(function () use ($client, $data, $user, $userId, $creating) {
-            $previousStatusId = $creating
-                ? null
-                : $client->options()->where('user_id', $userId)->where('kind', 'status')->value('client_options.id');
+            if (! $creating) {
+                $client = Client::whereKey($client->id)->lockForUpdate()->firstOrFail();
+            }
 
-            $client->fill(collect($data)->only(['name', 'company', 'email', 'phone', 'city'])->all())->save();
-            $previous = $client->options()->where('user_id', $userId)->pluck('client_options.id');
-            $client->options()->detach($previous);
-            $client->options()->attach(array_filter([...$data['tags'], $data['status'] ?? null]));
+            $previous = $client->options()->where('user_id', $userId)->get(['client_options.id', 'kind', 'name']);
+            $previousStatusId = $previous->firstWhere('kind', 'status')?->id;
+            $statusId = $data['status'] ?? null;
+            $fields = ['name' => 'nombre', 'company' => 'empresa', 'email' => 'correo', 'phone' => 'teléfono', 'city' => 'ciudad'];
+            $client->fill(array_intersect_key($data, $fields));
+            $changes = collect($client->getDirty())->intersectByKeys($fields)
+                ->map(fn ($value, $field) => ['from' => $client->getOriginal($field), 'to' => $value]);
+            $client->save();
+
+            $nextIds = collect(array_filter([...$data['tags'], $statusId]));
+            $previousIds = $previous->pluck('id');
+            $client->options()->detach($previousIds->diff($nextIds)->all());
+            $client->options()->attach($nextIds->diff($previousIds)->all());
 
             if ($creating) {
                 $client->recordHistory($user, 'created', 'Cliente creado en el directorio.');
+            } elseif ($changes->isNotEmpty()) {
+                $labels = $changes->keys()->map(fn ($field) => $fields[$field])->implode(', ');
+                $client->recordHistory($user, 'updated', "Datos actualizados: {$labels}.", [
+                    'changes' => $changes->all(),
+                ]);
             }
 
-            $this->recordStatusChange($client, $user, $previousStatusId, $data['status'] ?? null);
+            $this->recordStatusChange($client, $user, $previousStatusId, $statusId);
+
+            $previousTags = $previous->where('kind', 'tag')->pluck('name', 'id');
+            $nextTags = collect($data['tags']);
+            $removed = $previousTags->except($nextTags->all())->values();
+            $added = ClientOption::whereIn('id', $nextTags->diff($previousTags->keys()))
+                ->orderBy('name')->pluck('name');
+            $descriptions = [];
+            if ($added->isNotEmpty()) {
+                $descriptions[] = 'Añadidas: '.$added->implode(', ');
+            }
+            if ($removed->isNotEmpty()) {
+                $descriptions[] = 'Quitadas: '.$removed->implode(', ');
+            }
+            if ($descriptions !== []) {
+                $client->recordHistory($user, 'tags_change', implode(' · ', $descriptions), [
+                    'added' => $added->all(),
+                    'removed' => $removed->all(),
+                ]);
+            }
         });
 
         Inertia::flash('toast', [
@@ -98,13 +131,12 @@ class ClientController extends Controller
         ]);
         DB::transaction(function () use ($client, $user, $data): void {
             Client::whereKey($client->id)->lockForUpdate()->firstOrFail();
-            $previousStatusId = $client->options()->where('user_id', $user->id)->where('kind', 'status')->value('client_options.id');
             $previous = $client->options()->where('user_id', $user->id)->where('kind', 'status')->pluck('client_options.id');
-            $client->options()->detach($previous);
-            if ($data['status'] !== null) {
+            $client->options()->detach($previous->diff([$data['status']])->all());
+            if ($data['status'] !== null && ! $previous->contains($data['status'])) {
                 $client->options()->attach($data['status']);
             }
-            $this->recordStatusChange($client, $user, $previousStatusId, $data['status']);
+            $this->recordStatusChange($client, $user, $previous->first(), $data['status']);
         });
 
         Inertia::flash('toast', [

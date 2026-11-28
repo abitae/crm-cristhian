@@ -26,6 +26,14 @@ class OpportunityTest extends TestCase
         $this->assertTrue($record->client->is($client));
         $this->patch(route('opportunities.update', [$user->currentTeam->slug, $record]), ['stage' => 'Ganada'])->assertSessionHasNoErrors();
         $this->assertEquals('Ganada', $record->fresh()->stage);
+        $this->patch(route('opportunities.update', [$user->currentTeam->slug, $record]), ['stage' => 'Ganada'])->assertSessionHasNoErrors();
+        $this->getJson(route('clients.histories.index', [$user->currentTeam->slug, $client]))
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.type', 'opportunity_stage_change')
+            ->assertJsonPath('data.0.meta.from', 'Propuesta')
+            ->assertJsonPath('data.0.meta.to', 'Ganada')
+            ->assertJsonPath('data.1.type', 'opportunity_created')
+            ->assertJsonPath('data.1.meta.opportunity_id', $record->id);
 
         $other = User::factory()->create();
         $this->actingAs($other)->post(route('opportunities.store', [$other->currentTeam->slug, $client]), $payload)->assertForbidden();

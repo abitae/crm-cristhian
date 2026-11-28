@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useForm, usePage } from '@inertiajs/vue3';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
     ArrowRight,
     ChevronDown,
@@ -129,6 +129,9 @@ const panel = ref<'datos' | 'historial'>('datos');
 const histories = ref<ClientHistory[]>([]);
 const historiesLoading = ref(false);
 const historiesError = ref('');
+const nextHistoryBefore = ref<number | null>(null);
+let historyRequest: AbortController | undefined;
+onBeforeUnmount(() => historyRequest?.abort());
 const note = ref('');
 const noteError = ref('');
 const noteSaving = ref(false);
@@ -232,7 +235,8 @@ function pushDemoHistory(clientId: number, entry: Omit<ClientHistory, 'id' | 'cr
     return item;
 }
 
-async function loadHistories(client: Client) {
+async function loadHistories(client: Client, before: number | null = null) {
+    historyRequest?.abort();
     historiesError.value = '';
     if (props.demo) {
         histories.value = sampleHistories.value[client.id] ?? [];
@@ -240,24 +244,28 @@ async function loadHistories(client: Client) {
         return;
     }
     if (!shared.props.currentTeam) return;
+    const request = new AbortController();
+    historyRequest = request;
     historiesLoading.value = true;
     try {
         const response = await fetch(
-            historyIndex.url([shared.props.currentTeam.slug, client.id]),
-            { headers: { Accept: 'application/json' } },
+            historyIndex.url([shared.props.currentTeam.slug, client.id], { query: { before } }),
+            { headers: { Accept: 'application/json' }, signal: request.signal },
         );
         if (!response.ok) throw new Error();
         const result = await response.json();
-        histories.value = result.data ?? [];
+        if (request.signal.aborted) return;
+        histories.value = before ? [...histories.value, ...result.data] : result.data;
+        nextHistoryBefore.value = result.next_before;
     } catch {
-        historiesError.value = 'No se pudo cargar el historial.';
-        histories.value = [];
+        if (!request.signal.aborted) historiesError.value = 'No se pudo cargar el historial.';
     } finally {
-        historiesLoading.value = false;
+        if (!request.signal.aborted) historiesLoading.value = false;
     }
 }
 
 function showForm(client?: Client) {
+    historyRequest?.abort();
     editing.value = client ?? null;
     form.reset();
     form.clearErrors();
@@ -265,7 +273,9 @@ function showForm(client?: Client) {
     note.value = '';
     noteError.value = '';
     histories.value = [];
+    historiesLoading.value = false;
     historiesError.value = '';
+    nextHistoryBefore.value = null;
     if (client) {
         Object.assign(form, {
             name: client.name,
@@ -299,11 +309,15 @@ function historyLabel(type: string) {
     if (type === 'note') return 'Nota';
     if (type === 'status_change') return 'Estado';
     if (type === 'created') return 'Alta';
+    if (type === 'updated') return 'Datos';
+    if (type === 'tags_change') return 'Etiquetas';
+    if (type === 'opportunity_created' || type === 'opportunity_stage_change') return 'Oportunidad';
     return 'Evento';
 }
 
 async function saveNote() {
-    if (!editing.value) return;
+    const client = editing.value;
+    if (!client) return;
     const body = note.value.trim();
     noteError.value = '';
     if (!body) {
@@ -311,17 +325,17 @@ async function saveNote() {
         return;
     }
     if (props.demo) {
-        const item = pushDemoHistory(editing.value.id, { type: 'note', body });
+        const item = pushDemoHistory(client.id, { type: 'note', body });
         histories.value = [item, ...histories.value];
         note.value = '';
         notifySuccess('Nota guardada en el historial.');
         return;
     }
-    if (!shared.props.currentTeam || noteSaving.value) return;
+    if (!shared.props.currentTeam || noteSaving.value || historiesLoading.value) return;
     noteSaving.value = true;
     try {
         const response = await fetch(
-            historyStore.url([shared.props.currentTeam.slug, editing.value.id]),
+            historyStore.url([shared.props.currentTeam.slug, client.id]),
             {
                 method: 'POST',
                 headers: {
@@ -338,11 +352,13 @@ async function saveNote() {
             throw new Error(payload?.message ?? 'error');
         }
         const result = await response.json();
-        histories.value = [result.data, ...histories.value];
-        note.value = '';
+        if (editing.value?.id === client.id) {
+            histories.value = [result.data, ...histories.value.filter((entry) => entry.id !== result.data.id)];
+            note.value = '';
+        }
         notifySuccess('Nota guardada en el historial.');
     } catch {
-        noteError.value = 'No se pudo guardar la nota.';
+        if (editing.value?.id === client.id) noteError.value = 'No se pudo guardar la nota.';
         notifyError('No se pudo guardar la nota.');
     } finally {
         noteSaving.value = false;
@@ -913,16 +929,16 @@ function addOption() {
                             />
                         </label>
                         <p v-if="noteError" class="error">{{ noteError }}</p>
-                        <button class="primary" :disabled="noteSaving">
+                        <button class="primary" :disabled="noteSaving || historiesLoading">
                             <MessageSquarePlus :size="15" />
                             {{ noteSaving ? 'Guardando…' : 'Guardar en historial' }}
                         </button>
                     </form>
 
-                    <div v-if="historiesLoading" class="history-empty">
+                    <div v-if="historiesLoading && !histories.length" class="history-empty" role="status">
                         Cargando historial…
                     </div>
-                    <div v-else-if="historiesError" class="history-empty">
+                    <div v-else-if="historiesError && !histories.length" class="history-empty">
                         {{ historiesError }}
                         <button class="text-btn" @click="editing && loadHistories(editing)">
                             Reintentar
@@ -945,6 +961,12 @@ function addOption() {
                             </div>
                         </li>
                     </ol>
+                    <div v-if="nextHistoryBefore" class="history-empty">
+                        <span v-if="historiesError" role="status">{{ historiesError }}</span>
+                        <button class="text-btn" :disabled="historiesLoading" @click="loadHistories(editing, nextHistoryBefore)">
+                            {{ historiesLoading ? 'Cargando…' : 'Ver acciones anteriores' }}
+                        </button>
+                    </div>
                 </div>
             </section>
         </div>

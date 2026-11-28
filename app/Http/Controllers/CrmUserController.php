@@ -11,10 +11,31 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use Inertia\Response;
 
 class CrmUserController extends Controller
 {
     use PasswordValidationRules;
+
+    public function index(): Response
+    {
+        return Inertia::render('administration/Users', [
+            'users' => User::query()
+                ->with('roles:id,name')
+                ->select('id', 'name', 'email', 'created_at')
+                ->withCount('teams')
+                ->latest('id')
+                ->get()
+                ->map(fn (User $user) => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'roles' => $user->roles->pluck('name'),
+                    'teams_count' => $user->teams_count,
+                    'created_at' => $user->created_at?->toIso8601String(),
+                ]),
+        ]);
+    }
 
     public function store(Request $request, CreateNewUser $createUser): RedirectResponse
     {

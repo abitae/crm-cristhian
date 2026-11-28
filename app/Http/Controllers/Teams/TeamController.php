@@ -19,6 +19,32 @@ use Inertia\Response;
 
 class TeamController extends Controller
 {
+    public function administration(Request $request): Response
+    {
+        $teamIds = $request->user()->teams()->pluck('teams.id');
+
+        return Inertia::render('administration/Teams', [
+            'teams' => Team::query()
+                ->select('id', 'name', 'slug', 'is_personal', 'created_at')
+                ->withCount('members')
+                ->with(['members' => fn ($query) => $query
+                    ->wherePivot('role', TeamRole::Owner->value)
+                    ->select('users.id', 'users.name')])
+                ->latest('id')
+                ->get()
+                ->map(fn (Team $team) => [
+                    'id' => $team->id,
+                    'name' => $team->name,
+                    'slug' => $team->slug,
+                    'is_personal' => $team->is_personal,
+                    'members_count' => $team->members_count,
+                    'owner_name' => $team->members->first()?->name,
+                    'created_at' => $team->created_at?->toIso8601String(),
+                    'can_view' => $teamIds->contains($team->id),
+                ]),
+        ]);
+    }
+
     /**
      * Display a listing of the user's teams.
      */

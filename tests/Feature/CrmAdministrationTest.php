@@ -29,26 +29,43 @@ class CrmAdministrationTest extends TestCase
         $this->actingAs($user)->get(route('dashboard', $user->currentTeam->slug))->assertOk();
         $this->get(route('dashboard', $admin->currentTeam->slug))->assertForbidden();
         $this->getJson(route('clients.index', $admin->currentTeam->slug))->assertForbidden();
+        $this->get(route('crm-users.index'))->assertForbidden();
+        $this->get(route('teams.administration'))->assertForbidden();
         $this->post(route('crm-users.store'), ['name' => 'Otro'])->assertForbidden();
         $this->post(route('teams.store'), ['name' => 'Otro'])->assertForbidden();
         $this->assertDatabaseCount('users', 2);
     }
 
-    public function test_administration_dashboard_lists_users_and_teams_first(): void
+    public function test_administration_has_separate_user_and_team_pages(): void
     {
         $this->seed(AdminUserSeeder::class);
         $admin = User::where('email', 'admin@open9.dev')->sole();
+        User::factory()->create();
 
         $this->actingAs($admin)
             ->get(route('dashboard', $admin->currentTeam->slug))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Dashboard')
-                ->has('adminUsers', 1)
-                ->where('adminUsers.0.email', 'admin@open9.dev')
-                ->where('adminUsers.0.roles.0', 'super-admin')
-                ->has('adminTeams', 1)
-                ->where('adminTeams.0.owner_name', 'Administrador'));
+                ->missing('adminUsers')
+                ->missing('adminTeams'));
+
+        $this->get(route('crm-users.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('administration/Users')
+                ->has('users', 2)
+                ->where('users.1.email', 'admin@open9.dev')
+                ->where('users.1.roles.0', 'super-admin'));
+
+        $this->get(route('teams.administration'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('administration/Teams')
+                ->has('teams', 2)
+                ->where('teams.0.can_view', false)
+                ->where('teams.1.can_view', true)
+                ->where('teams.1.owner_name', 'Administrador'));
     }
 
     public function test_super_admin_can_reset_a_user_password_from_administration(): void

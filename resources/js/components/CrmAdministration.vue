@@ -11,9 +11,10 @@ import {
     Users,
     X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { password as resetPassword, store } from '@/routes/crm-users';
 import { edit as editTeam, index as teamsIndex, store as storeTeam } from '@/routes/teams';
+import TablePager from './TablePager.vue';
 
 export type AdminUser = {
     id: number;
@@ -32,10 +33,12 @@ export type AdminTeam = {
     members_count: number;
     owner_name: string | null;
     created_at: string | null;
+    can_view: boolean;
 };
 
 const props = withDefaults(
     defineProps<{
+        section: 'users' | 'teams';
         users?: AdminUser[];
         teams?: AdminTeam[];
     }>(),
@@ -63,6 +66,20 @@ const resetting = ref<AdminUser | null>(null);
 
 const canCreateUsers = computed(() => page.props.canCreateUsers);
 const canCreateTeams = computed(() => page.props.canCreateTeams);
+const search = ref('');
+const listPage = ref(1);
+const pageSize = 15;
+const query = computed(() => search.value.trim().toLocaleLowerCase());
+const filteredUsers = computed(() => props.users.filter((user) =>
+    `${user.name} ${user.email} ${user.roles.map(roleLabel).join(' ')}`.toLocaleLowerCase().includes(query.value),
+));
+const filteredTeams = computed(() => props.teams.filter((team) =>
+    `${team.name} ${team.owner_name ?? ''}`.toLocaleLowerCase().includes(query.value),
+));
+const filteredTotal = computed(() => props.section === 'users' ? filteredUsers.value.length : filteredTeams.value.length);
+const start = computed(() => (listPage.value - 1) * pageSize);
+watch(query, () => { listPage.value = 1; });
+watch(filteredTotal, (total) => { listPage.value = Math.min(listPage.value, Math.max(1, Math.ceil(total / pageSize))); });
 
 function roleLabel(role: string) {
     if (role === 'super-admin') return 'Superadmin';
@@ -129,14 +146,14 @@ function submitPasswordReset() {
 <template>
     <section class="admin-space">
         <div class="eyebrow"><i /> SUPERADMINISTRADOR</div>
-        <h1>Administración</h1>
+        <h1>{{ section === 'users' ? 'Usuarios del CRM' : 'Equipos del CRM' }}</h1>
         <p class="intro">
-            Consulta primero los usuarios y equipos del CRM, y crea nuevos accesos
-            cuando lo necesites.
+            {{ section === 'users'
+                ? 'Crea accesos, consulta roles y restablece contraseñas.'
+                : 'Consulta los espacios de trabajo y gestiona los equipos a los que perteneces.' }}
         </p>
 
-        <div class="lists-grid">
-            <section class="panel table-panel">
+            <section v-if="section === 'users'" class="panel table-panel">
                 <div class="card-head">
                     <div>
                         <div class="eyebrow"><i /> ACCESOS</div>
@@ -204,6 +221,10 @@ function submitPasswordReset() {
                     </button>
                 </form>
 
+                <label class="admin-filter">
+                    Buscar usuarios
+                    <input v-model="search" type="search" placeholder="Nombre, correo o rol" />
+                </label>
                 <div class="table-scroll">
                     <table>
                         <thead>
@@ -212,11 +233,11 @@ function submitPasswordReset() {
                                 <th>Rol</th>
                                 <th>Equipos</th>
                                 <th>Alta</th>
-                                <th v-if="canCreateUsers"></th>
+                                <th v-if="canCreateUsers">Acciones</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="(user, i) in users" :key="user.id">
+                            <tr v-for="(user, i) in filteredUsers.slice(start, start + pageSize)" :key="user.id">
                                 <td>
                                     <div class="identity">
                                         <b class="avatar-chip" :class="'c' + (i % 4)">{{
@@ -259,13 +280,14 @@ function submitPasswordReset() {
                             </tr>
                         </tbody>
                     </table>
-                    <p v-if="!users.length" class="empty">
-                        Todavía no hay usuarios para mostrar.
+                    <p v-if="!filteredTotal" class="empty">
+                        {{ query ? 'No se encontraron usuarios.' : 'Todavía no hay usuarios para mostrar.' }}
                     </p>
                 </div>
+                <TablePager v-if="filteredTotal > pageSize" :page="listPage" :size="pageSize" :total="filteredTotal" @change="listPage = $event" />
             </section>
 
-            <section class="panel table-panel">
+            <section v-else class="panel table-panel">
                 <div class="card-head">
                     <div>
                         <div class="eyebrow"><i /> ORGANIZACIÓN</div>
@@ -274,7 +296,7 @@ function submitPasswordReset() {
                     </div>
                     <div class="head-actions">
                         <Link class="text-btn" :href="teamsIndex()">
-                            Gestionar <ArrowRight :size="14" />
+                            Mis equipos <ArrowRight :size="14" />
                         </Link>
                         <button
                             v-if="canCreateTeams"
@@ -312,6 +334,10 @@ function submitPasswordReset() {
                     </div>
                 </form>
 
+                <label class="admin-filter">
+                    Buscar equipos
+                    <input v-model="search" type="search" placeholder="Nombre o propietario" />
+                </label>
                 <div class="table-scroll">
                     <table>
                         <thead>
@@ -320,11 +346,11 @@ function submitPasswordReset() {
                                 <th>Propietario</th>
                                 <th>Miembros</th>
                                 <th>Alta</th>
-                                <th></th>
+                                <th>Acciones</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="team in teams" :key="team.id">
+                            <tr v-for="team in filteredTeams.slice(start, start + pageSize)" :key="team.id">
                                 <td>
                                     <div class="identity">
                                         <span class="tile c1"><Users :size="15" /></span>
@@ -343,22 +369,24 @@ function submitPasswordReset() {
                                 <td>{{ formatDate(team.created_at) }}</td>
                                 <td>
                                     <Link
+                                        v-if="team.can_view"
                                         class="text-btn"
                                         :href="editTeam(team.slug)"
-                                        :aria-label="'Editar ' + team.name"
+                                        :aria-label="'Ver equipo ' + team.name"
                                     >
-                                        <Pencil :size="14" /> Editar
+                                        <Pencil :size="14" /> Ver equipo
                                     </Link>
+                                    <span v-else>Sin acceso</span>
                                 </td>
                             </tr>
                         </tbody>
                     </table>
-                    <p v-if="!teams.length" class="empty">
-                        Todavía no hay equipos para mostrar.
+                    <p v-if="!filteredTotal" class="empty">
+                        {{ query ? 'No se encontraron equipos.' : 'Todavía no hay equipos para mostrar.' }}
                     </p>
                 </div>
+                <TablePager v-if="filteredTotal > pageSize" :page="listPage" :size="pageSize" :total="filteredTotal" @change="listPage = $event" />
             </section>
-        </div>
 
         <div
             v-if="resetting"
@@ -435,9 +463,20 @@ function submitPasswordReset() {
     color: #747984;
     margin: 4px 0 22px;
 }
-.lists-grid {
+.admin-filter {
     display: grid;
-    gap: 16px;
+    gap: 5px;
+    margin: 10px 20px 16px;
+    max-width: 360px;
+    font-size: 12px;
+    font-weight: 550;
+}
+.admin-filter input {
+    min-width: 0;
+    border: 1px solid #dddfe3;
+    border-radius: 6px;
+    padding: 9px 11px;
+    background: white;
 }
 .admin-space .card-head {
     align-items: center;

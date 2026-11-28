@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,useId,watch} from 'vue';
-import {Building2,ChevronDown,ChevronLeft,ChevronRight,GripVertical,Inbox,Plus,Tag} from '@lucide/vue';
+import {Building2,ChevronDown,ChevronLeft,ChevronRight,GripVertical,Inbox,Phone,Plus,Tag} from '@lucide/vue';
 import {usePage} from '@inertiajs/vue3';
 import {index} from '@/routes/clients';
 import type {Client} from '@/lib/clients';
@@ -46,7 +46,8 @@ function drop(){over.value=false;if(canDrop.value&&props.dragged)emit('move',pro
 <template v-else>
 <button v-for="client in cards" :key="client.id" class="client-card" :draggable="!busy" :disabled="busy" @dragstart="start($event,client)" @dragend="emit('drag',null)" @click="emit('edit',client)">
 <span class="card-top"><b class="monogram">{{client.name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()}}</b><strong>{{client.name}}</strong><GripVertical :size="14"/></span>
-<span v-if="client.company" class="company"><Building2 :size="13"/>{{client.company}}</span>
+ <span v-if="client.company" class="company"><Building2 :size="13"/>{{client.company}}</span>
+ <span class="card-phone"><Phone :size="13" aria-hidden="true"/>{{client.phone || 'Sin teléfono'}}</span>
 <span v-if="client.options.some(o=>o.kind==='tag')" class="card-tags"><span v-for="t in client.options.filter(o=>o.kind==='tag')" :key="t.id"><Tag :size="10"/>{{t.name}}</span></span>
 </button>
 <div v-if="!cards.length" class="empty-lane"><Inbox :size="20"/>{{search||tag?'Sin coincidencias':'Sin clientes en este estado'}}</div>
@@ -63,6 +64,19 @@ function drop(){over.value=false;if(canDrop.value&&props.dragged)emit('move',pro
 .fold strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650}.lane-head i{display:none}.caret{color:#818792;flex:none;transition:transform .15s}.collapsed .caret{transform:rotate(-90deg)}
 .lane-head .add{padding:5px;border-radius:5px;flex:none}.lane-head button:focus-visible{outline:2px solid #cc6b36;outline-offset:1px}
 .lane-content{display:grid;gap:5px;margin-top:4px}.empty-lane{min-height:38px;display:flex;align-items:center;justify-content:center;gap:5px;padding:5px;font-size:11px}.empty-lane svg{width:14px}
+.card-phone {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    margin-top: 4px;
+    color: #545b67;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+.card-phone svg {
+    align-self: center;
+    flex-shrink: 0;
+}
 .client-card{margin:0;padding:8px;border-radius:7px}.card-top{gap:5px}.card-top strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:1.25}.monogram{padding:4px;border-radius:5px}.company{margin:4px 0 0;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.company svg{display:inline;vertical-align:-2px;margin-right:4px}.card-tags{margin-top:5px;gap:4px}.card-tags span{padding:1px 5px}
 @media(max-width:660px){.lane,.lane.collapsed{flex:none;width:100%;max-width:none}.lane-head .fold,.lane-head .add{min-height:32px}}
 </style>
